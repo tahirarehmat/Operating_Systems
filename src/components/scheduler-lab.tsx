@@ -73,12 +73,13 @@ export default function SchedulerLab() {
     if (!playing || !schedule) return;
     const current = schedule.scenes[sceneIndex];
     if (!current) return;
-    if (sceneIndex >= schedule.scenes.length - 1 && !current.emoji) {
-      setPlaying(false);
-      return;
-    }
-    const delay = current.emoji ? speedSetting.emoji : speedSetting.hold;
+    const atEnd = sceneIndex >= schedule.scenes.length - 1 && !current.emoji;
+    const delay = atEnd ? 0 : current.emoji ? speedSetting.emoji : speedSetting.hold;
     const timer = window.setTimeout(() => {
+      if (atEnd) {
+        setPlaying(false);
+        return;
+      }
       setSceneIndex((index) => Math.min(index + 1, schedule.scenes.length - 1));
     }, delay);
     return () => window.clearTimeout(timer);
