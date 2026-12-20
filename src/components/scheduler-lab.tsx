@@ -105,16 +105,35 @@ export default function SchedulerLab() {
     });
   }
 
+  function parseField(raw: string, message: string) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      throw new Error(message);
+    }
+    const value = Number(trimmed);
+    if (!Number.isFinite(value)) {
+      throw new Error(message);
+    }
+    return value;
+  }
+
   function run() {
     try {
-      const processes = drafts.map((draft) => ({
-        id: draft.id.trim(),
-        arrival: Number(draft.arrival),
-        burst: Number(draft.burst),
-        priority: Number(draft.priority),
-      }));
+      const processes = drafts.map((draft) => {
+        const name = draft.id.trim() || "Each process";
+        return {
+          id: draft.id.trim(),
+          arrival: parseField(draft.arrival, `${name} needs a whole-number arrival time of 0 or more.`),
+          burst: parseField(draft.burst, `${name} needs a burst time of at least 1.`),
+          priority: parseField(draft.priority, `${name} needs a whole-number priority.`),
+        };
+      });
+      const parsedQuantum =
+        algorithm === "rr"
+          ? parseField(quantum, "Time quantum must be a whole number of at least 1.")
+          : Number(quantum);
       const result = simulate(processes, algorithm, {
-        quantum: Number(quantum),
+        quantum: parsedQuantum,
         priorityRank,
       });
       setSchedule(result);
@@ -147,12 +166,12 @@ export default function SchedulerLab() {
   return (
     <main className="min-h-screen bg-[#000000] text-[#ffffff]">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-6 md:px-8 md:py-8">
-        <header className="flex flex-col gap-2 border-b-2 border-[#1f1a17] pb-4">
-          <p className="text-xs font-semibold tracking-[0.18em] uppercase">OS Lab</p>
+        <header className="flex flex-col gap-2 border-b border-white/20 pb-4">
+          <p className="text-xs font-semibold tracking-[0.18em] uppercase text-white/70">OS Lab</p>
           <h1 className="font-sans text-3xl font-semibold tracking-tight md:text-4xl">
             CPU scheduling
           </h1>
-          <p className="max-w-3xl text-sm leading-6 text-[#ffffff]">
+          <p className="max-w-3xl text-sm leading-6 text-white/80">
             Play a schedule and watch the ready queue, the Gantt chart, and the timing table.
             A happy face means a process just got the CPU. A jealous face means it was preempted
             and is going back to the ready queue. After that blink, processes are labeled P1, P2,
@@ -171,8 +190,10 @@ export default function SchedulerLab() {
                   role="tab"
                   aria-selected={selected}
                   onClick={() => setAlgorithm(item.id)}
-                  className={`rounded-full border border-[#1f1a17] px-3 py-1.5 text-sm font-medium ${
-                    selected ? "bg-[#ffffff] text-[#000000]" : "bg-[#000000] border-[#ffffff] hover:cursor-pointer hover:bg-[#ffffff] hover:text-[#000000]"
+                  className={`rounded-full border px-3 py-1.5 text-sm font-medium hover:cursor-pointer transition-colors ${
+                    selected
+                      ? "border-white bg-white text-black"
+                      : "border-white/40 bg-black text-white hover:border-white hover:bg-white hover:text-black"
                   }`}
                 >
                   {item.label}
@@ -180,15 +201,15 @@ export default function SchedulerLab() {
               );
             })}
           </div>
-          <p className="text-sm leading-6 text-[#4a433c]">{info.blurb}</p>
+          <p className="text-sm leading-6 text-white/80">{info.blurb}</p>
           {algorithm === "rr" ? (
-            <label className="flex items-center gap-2 text-sm">
+            <label className="flex items-center gap-2 text-sm text-white">
               Time quantum
               <input
                 value={quantum}
                 onChange={(event) => setQuantum(event.target.value)}
                 inputMode="numeric"
-                className="w-16 rounded-md border border-[#ffffff] bg-[#000000] text-[#ffffff] px-2 py-1 font-mono"
+                className="w-16 rounded-md border border-white/50 bg-[#141414] px-2 py-1 font-mono text-white focus:border-white focus:outline-none"
               />
             </label>
           ) : null}
@@ -218,13 +239,13 @@ export default function SchedulerLab() {
         </section>
 
         <div className="grid gap-5 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <section className="rounded-xl border border-[#1f1a17] bg-[#fffaf3] p-4">
+          <section className="rounded-xl border border-[#1f1a17] bg-[#fffaf3] p-4 text-[#1f1a17]">
             <div className="mb-3 flex items-center justify-between gap-2">
               <h2 className="font-semibold">Processes</h2>
               <button
                 type="button"
                 onClick={() => setDrafts(EXAMPLE.map((row) => ({ ...row })))}
-                className="text-sm underline decoration-[#c2410c] underline-offset-2 text-[#000000] hover:cursor-pointer "
+                className="text-sm text-[#1f1a17] underline decoration-[#c2410c] underline-offset-2 hover:cursor-pointer hover:text-[#c2410c]"
               >
                 Load example
               </button>
@@ -248,7 +269,7 @@ export default function SchedulerLab() {
                           aria-label={`Name of ${draft.id || "process"}`}
                           value={draft.id}
                           onChange={(event) => updateDraft(draft.key, "id", event.target.value)}
-                          className="w-16 rounded-md border border-[#ffffff] bg-[#000000] text-[#ffffff] px-2 py-1 font-mono"
+                          className="w-16 rounded-md border border-[#1f1a17]/30 bg-white px-2 py-1 font-mono text-[#1f1a17] focus:border-[#c2410c] focus:outline-none"
                         />
                       </td>
                       <td className="py-1 pr-2">
@@ -257,7 +278,7 @@ export default function SchedulerLab() {
                           value={draft.arrival}
                           inputMode="numeric"
                           onChange={(event) => updateDraft(draft.key, "arrival", event.target.value)}
-                          className="w-16 rounded-md border border-[#ffffff] bg-[#000000] text-[#ffffff] px-2 py-1 font-mono"
+                          className="w-16 rounded-md border border-[#1f1a17]/30 bg-white px-2 py-1 font-mono text-[#1f1a17] focus:border-[#c2410c] focus:outline-none"
                         />
                       </td>
                       <td className="py-1 pr-2">
@@ -266,7 +287,7 @@ export default function SchedulerLab() {
                           value={draft.burst}
                           inputMode="numeric"
                           onChange={(event) => updateDraft(draft.key, "burst", event.target.value)}
-                          className="w-16 rounded-md border border-[#ffffff] bg-[#000000] text-[#ffffff] px-2 py-1 font-mono"
+                          className="w-16 rounded-md border border-[#1f1a17]/30 bg-white px-2 py-1 font-mono text-[#1f1a17] focus:border-[#c2410c] focus:outline-none"
                         />
                       </td>
                       {usesPriority ? (
@@ -276,7 +297,7 @@ export default function SchedulerLab() {
                             value={draft.priority}
                             inputMode="numeric"
                             onChange={(event) => updateDraft(draft.key, "priority", event.target.value)}
-                            className="w-16 rounded-md border border-[#ffffff] bg-[#000000] text-[#ffffff] px-2 py-1 font-mono"
+                            className="w-16 rounded-md border border-[#1f1a17]/30 bg-white px-2 py-1 font-mono text-[#1f1a17] focus:border-[#c2410c] focus:outline-none"
                           />
                         </td>
                       ) : null}
@@ -289,7 +310,7 @@ export default function SchedulerLab() {
                               rows.length === 1 ? rows : rows.filter((row) => row.key !== draft.key),
                             )
                           }
-                          className="px-1 text-lg leading-none text-[#000000] hover:cursor-pointer"
+                          className="px-1 text-lg leading-none text-[#1f1a17] hover:cursor-pointer hover:text-[#9f1239]"
                         >
                           ×
                         </button>
@@ -302,7 +323,7 @@ export default function SchedulerLab() {
             <button
               type="button"
               onClick={addProcess}
-              className="mt-3 text-sm font-medium text-[#9a3412]"
+              className="mt-3 text-sm font-medium text-[#9a3412] hover:cursor-pointer hover:text-[#c2410c]"
             >
               + Add process
             </button>
@@ -313,12 +334,12 @@ export default function SchedulerLab() {
             ) : null}
           </section>
 
-          <section className="flex flex-col gap-4 rounded-xl border border-[#1f1a17] bg-[#fffaf3] p-4">
+          <section className="flex flex-col gap-4 rounded-xl border border-[#1f1a17] bg-[#fffaf3] p-4 text-[#1f1a17]">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={run}
-                className="rounded-full bg-[#c2410c] px-4 py-2 text-sm font-semibold text-white"
+                className="rounded-full bg-[#c2410c] px-4 py-2 text-sm font-semibold text-white hover:cursor-pointer hover:bg-[#9a3412]"
               >
                 {schedule ? "Run again" : "Run"}
               </button>
@@ -326,7 +347,7 @@ export default function SchedulerLab() {
                 type="button"
                 onClick={() => setPlaying((value) => !value)}
                 disabled={!schedule}
-                className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium disabled:opacity-40 text-[#000000] hover:cursor-pointer"
+                className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium text-[#1f1a17] hover:cursor-pointer hover:bg-[#efe6d6] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {playing ? "Pause" : "Play"}
               </button>
@@ -334,7 +355,7 @@ export default function SchedulerLab() {
                 type="button"
                 onClick={step}
                 disabled={!schedule || sceneIndex >= (schedule?.scenes.length ?? 1) - 1}
-                className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium disabled:opacity-40 text-[#000000] hover:cursor-pointer"
+                className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium text-[#1f1a17] hover:cursor-pointer hover:bg-[#efe6d6] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Step
               </button>
@@ -345,7 +366,7 @@ export default function SchedulerLab() {
                   setSceneIndex(0);
                 }}
                 disabled={!schedule}
-                className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium disabled:opacity-40 text-[#000000] hover:cursor-pointer"
+                className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium text-[#1f1a17] hover:cursor-pointer hover:bg-[#efe6d6] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Restart
               </button>
@@ -357,7 +378,7 @@ export default function SchedulerLab() {
                   setSceneIndex(schedule.scenes.length - 1);
                 }}
                 disabled={!schedule}
-                className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium disabled:opacity-40 text-[#000000] hover:cursor-pointer"
+                className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium text-[#1f1a17] hover:cursor-pointer hover:bg-[#efe6d6] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Skip to results
               </button>
@@ -367,8 +388,10 @@ export default function SchedulerLab() {
                     key={item.id}
                     type="button"
                     onClick={() => setSpeed(item.id)}
-                    className={`rounded-full px-3 py-1 text-xs font-medium ${
-                      speed === item.id ? "bg-[#1f1a17] text-[#efe6d6]" : "bg-[#efe6d6]"
+                    className={`rounded-full px-3 py-1 text-xs font-medium hover:cursor-pointer ${
+                      speed === item.id
+                        ? "bg-[#1f1a17] text-[#efe6d6]"
+                        : "bg-[#efe6d6] text-[#1f1a17] hover:bg-[#e5d9c3]"
                     }`}
                   >
                     {item.label}
@@ -391,7 +414,7 @@ export default function SchedulerLab() {
           </section>
         </div>
 
-        <section className="rounded-xl border border-[#1f1a17] bg-[#fffaf3] p-4">
+        <section className="rounded-xl border border-[#1f1a17] bg-[#fffaf3] p-4 text-[#1f1a17]">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="font-semibold">Timing</h2>
           {schedule && !complete ? (
@@ -507,9 +530,20 @@ function Stage({ scene, colors }: { scene: Scene | null; colors: Map<string, str
         <p className="text-xs font-semibold tracking-[0.16em] uppercase text-[#9a3412]">CPU</p>
         <div className="mt-2 flex min-h-24 items-center justify-center">
           {emoji?.mood === "happy" ? (
-            <Face mood="happy" label={`${emoji.id} gets the CPU`} />
+            <Face
+              id={emoji.id}
+              color={colors.get(emoji.id) ?? "#1f1a17"}
+              mood="happy"
+              label={`${emoji.id} gets the CPU`}
+            />
           ) : emoji?.mood === "jealous" ? (
-            <Face mood="jealous" label={`${emoji.id} leaves the CPU`} leaving />
+            <Face
+              id={emoji.id}
+              color={colors.get(emoji.id) ?? "#1f1a17"}
+              mood="jealous"
+              label={`${emoji.id} leaves the CPU`}
+              leaving
+            />
           ) : scene?.cpu ? (
             <ProcessChip id={scene.cpu} color={colors.get(scene.cpu) ?? "#1f1a17"} large />
           ) : (
@@ -525,15 +559,19 @@ function Stage({ scene, colors }: { scene: Scene | null; colors: Map<string, str
         <p className="text-xs font-semibold tracking-[0.16em] uppercase text-[#245c4a]">
           Ready queue
         </p>
-        <div className="mt-3 flex min-h-16 items-center gap-2 overflow-x-auto">
+        <div className="mt-3 flex min-h-16 items-center gap-2 overflow-x-auto px-1">
           {scene && scene.ready.length > 0 ? (
-            scene.ready.map((id) =>
-              emoji?.mood === "jealous" && emoji.id === id ? (
-                <Face key={id} mood="jealous" label={`${id} is back in the ready queue`} compact />
-              ) : (
-                <ProcessChip key={id} id={id} color={colors.get(id) ?? "#1f1a17"} />
-              ),
-            )
+            scene.ready.map((id) => {
+              const returning = emoji?.mood === "jealous" && emoji.id === id;
+              return (
+                <ProcessChip
+                  key={id}
+                  id={id}
+                  color={colors.get(id) ?? "#1f1a17"}
+                  returning={returning}
+                />
+              );
+            })
           ) : (
             <span className="text-sm text-[#7a726a]">Empty</span>
           )}
@@ -542,7 +580,10 @@ function Stage({ scene, colors }: { scene: Scene | null; colors: Map<string, str
           <p className="text-xs font-semibold tracking-[0.16em] uppercase text-[#5c564f]">Done</p>
           {scene && scene.finished.length > 0 ? (
             scene.finished.map((id) => (
-              <span key={id} className="rounded-full bg-white px-2 py-0.5 font-mono text-xs">
+              <span
+                key={id}
+                className="rounded-full border border-[#1f1a17]/15 bg-white px-2 py-0.5 font-mono text-xs text-[#1f1a17]"
+              >
                 {id}
               </span>
             ))
@@ -556,39 +597,58 @@ function Stage({ scene, colors }: { scene: Scene | null; colors: Map<string, str
 }
 
 function Face({
+  id,
+  color,
   mood,
   label,
   leaving = false,
-  compact = false,
 }: {
+  id: string;
+  color: string;
   mood: "happy" | "jealous";
   label: string;
   leaving?: boolean;
-  compact?: boolean;
 }) {
   return (
     <span
       role="img"
       aria-label={label}
-      className={`emoji-pop inline-flex flex-col items-center ${leaving ? "emoji-leave" : ""} ${
-        compact ? "text-3xl" : "text-5xl"
-      }`}
+      className={`emoji-pop inline-flex flex-col items-center text-5xl ${leaving ? "emoji-leave" : ""}`}
     >
       <span>{mood === "happy" ? "😄" : "😒"}</span>
-      <span className="mt-1 text-[10px] font-sans font-semibold tracking-wide text-[#1f1a17] uppercase">
-        {mood === "happy" ? "Gets CPU" : "Back to queue"}
+      <span className="mt-1.5 inline-flex items-center gap-1">
+        <span
+          className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white"
+          style={{ background: color }}
+        >
+          {id}
+        </span>
+        <span className="font-sans text-[10px] font-semibold tracking-wide text-[#1f1a17] uppercase">
+          {mood === "happy" ? "Gets CPU" : "Back to queue"}
+        </span>
       </span>
     </span>
   );
 }
 
-function ProcessChip({ id, color, large = false }: { id: string; color: string; large?: boolean }) {
+function ProcessChip({
+  id,
+  color,
+  large = false,
+  returning = false,
+}: {
+  id: string;
+  color: string;
+  large?: boolean;
+  returning?: boolean;
+}) {
   return (
     <span
       className={`inline-flex items-center justify-center rounded-lg font-mono font-semibold text-white ${
         large ? "min-w-16 px-4 py-3 text-xl" : "min-w-12 px-3 py-2 text-sm"
-      }`}
+      } ${returning ? "opacity-60 outline-2 outline-dashed outline-[#1f1a17] outline-offset-2" : ""}`}
       style={{ background: color }}
+      title={returning ? `${id} is returning to the ready queue` : id}
     >
       {id}
     </span>
