@@ -32,12 +32,21 @@ export type StatRow = {
   turnaround: number | null;
 };
 
+export type HighlightBadge = {
+  tone: "arrival" | "compare" | "preempt" | "dispatch";
+  text: string;
+};
+
 export type Scene = {
   at: number;
   cpu: string | null;
+  cpuRemaining: number | null;
   ready: string[];
   finished: string[];
   emoji: { id: string; mood: "happy" | "jealous" } | null;
+  highlight: HighlightBadge | null;
+  arrivedIds: string[];
+  returningId: string | null;
   caption: string;
   gantt: GanttSegment[];
   rows: StatRow[];
@@ -191,14 +200,19 @@ export function simulate(
     return line.map((process) => process.id);
   };
 
-  const nextArrivalAfter = (at: number) =>
-    processes
-      .filter((process) => !admitted.has(process.id) && process.arrival > at)
-      .sort(compareArrival)[0];
-
-  const pushScene = (scene: Omit<Scene, "rows" | "finished" | "gantt"> & { gantt?: GanttSegment[] }) => {
+  const pushScene = (
+    scene: Omit<Scene, "rows" | "finished" | "gantt" | "highlight" | "arrivedIds" | "returningId"> & {
+      gantt?: GanttSegment[];
+      highlight?: HighlightBadge | null;
+      arrivedIds?: string[];
+      returningId?: string | null;
+    },
+  ) => {
     scenes.push({
       ...scene,
+      highlight: scene.highlight ?? null,
+      arrivedIds: scene.arrivedIds ?? [],
+      returningId: scene.returningId ?? null,
       gantt: scene.gantt ?? cloneGantt(),
       finished: finishedIds(),
       rows: snapshot(),
@@ -235,27 +249,71 @@ export function simulate(
         .filter((process) => process.completion === null && !admitted.has(process.id))
         .sort(compareArrival)[0];
       if (!next) break;
-      extendGantt(null, time, next.arrival);
+      const tickStart = time;
+      time += 1;
+      extendGantt(null, tickStart, time);
       pushScene({
-        at: next.arrival,
+        at: time,
         cpu: null,
+        cpuRemaining: null,
         ready: [],
         emoji: null,
-        caption: `The CPU is idle from ${time} to ${next.arrival}. Nobody is in the ready queue.`,
+        caption: `The CPU is idle from ${tickStart} to ${time}. Nobody is in the ready queue.`,
       });
-      time = next.arrival;
       continue;
     }
 
-    let jealous: { id: string; caption: string } | null = null;
+    if (running && arriving.length > 0) {
+      const arrivalSummary = arriving
+        .map((process) => {
+          if (algorithm === "sjf" || algorithm === "srjf") {
+            return `${process.id} (burst ${process.burst})`;
+          }
+          if (algorithm === "priority" || algorithm === "priority-preemptive") {
+            return `${process.id} (priority ${process.priority})`;
+          }
+          return process.id;
+        })
+        .join(", ");
+      pushScene({
+        at: time,
+        cpu: running.id,
+        cpuRemaining: running.remaining,
+        ready: readyIds(),
+        emoji: null,
+        arrivedIds: arriving.map((process) => process.id),
+        highlight: {
+          tone: "arrival",
+          text: `${arrivalSummary} arrived in the ready queue`,
+        },
+        caption: `${arrivalSummary} arrived at time ${time} while ${running.id} is on the CPU (${running.remaining} left).`,
+      });
+    }
 
-    if (running && algorithm === "rr" && sliceUsed >= options.quantum && ready.length > 0) {
-      jealous = {
-        id: running.id,
-        caption: `${running.id} used its time quantum and has to leave the CPU.`,
-      };
-      ready.push(running);
-      running = null;
+    let jealous: { id: string; compareText: string; caption: string } | null = null;
+
+    if (running && algorithm === "rr" && sliceUsed >= options.quantum) {
+      if (ready.length > 0) {
+        jealous = {
+          id: running.id,
+          compareText: `${running.id} used its time quantum (${options.quantum}/${options.quantum}) — yielding CPU`,
+          caption: `${running.id} used its time quantum and has to leave the CPU.`,
+        };
+        pushScene({
+          at: time,
+          cpu: running.id,
+          cpuRemaining: running.remaining,
+          ready: readyIds(),
+          emoji: null,
+          highlight: {
+            tone: "compare",
+            text: jealous.compareText,
+          },
+          caption: `${running.id} finished its time quantum of ${options.quantum}, so it must return to the ready queue.`,
+        });
+        ready.push(running);
+        running = null;
+      }
       sliceUsed = 0;
     }
 
@@ -266,13 +324,30 @@ export function simulate(
           ? best.remaining < running.remaining
           : priorityBetter(best, running);
       if (preempt) {
+        const compareText =
+          algorithm === "srjf"
+            ? `${best.id} (${best.remaining} left) < ${running.id} (${running.remaining} left) — ${best.id} preempts ${running.id}!`
+            : `${best.id} (priority ${best.priority}) beats ${running.id} (priority ${running.priority}) — ${best.id} preempts ${running.id}!`;
         jealous = {
           id: running.id,
+          compareText,
           caption:
             algorithm === "srjf"
               ? `${best.id} has a shorter remaining burst (${best.remaining} left, ${running.id} has ${running.remaining}), so ${running.id} leaves the CPU.`
               : `${best.id} has higher priority than ${running.id}, so ${running.id} leaves the CPU.`,
         };
+        pushScene({
+          at: time,
+          cpu: running.id,
+          cpuRemaining: running.remaining,
+          ready: readyIds(),
+          emoji: null,
+          highlight: {
+            tone: "compare",
+            text: compareText,
+          },
+          caption: jealous.caption,
+        });
         ready.push(running);
         running = null;
         sliceUsed = 0;
@@ -283,8 +358,14 @@ export function simulate(
       pushScene({
         at: time,
         cpu: null,
+        cpuRemaining: null,
         ready: readyIds(),
         emoji: { id: jealous.id, mood: "jealous" },
+        returningId: jealous.id,
+        highlight: {
+          tone: "preempt",
+          text: `${jealous.id} moves back to the ready queue`,
+        },
         caption: jealous.caption,
       });
     }
@@ -302,70 +383,56 @@ export function simulate(
       pushScene({
         at: time,
         cpu: dispatched.id,
+        cpuRemaining: dispatched.remaining,
         ready: readyIds(),
         emoji: { id: dispatched.id, mood: "happy" },
+        arrivedIds: others,
+        highlight: {
+          tone: "dispatch",
+          text: `${dispatched.id} gets the CPU`,
+        },
         caption:
           others.length > 0
-            ? `${dispatched.id} gets the CPU. ${others.join(", ")} joins the ready queue.`
-            : `${dispatched.id} gets the CPU.`,
+            ? `${dispatched.id} gets the CPU (${dispatched.remaining} left). ${others.join(", ")} joins the ready queue.`
+            : `${dispatched.id} gets the CPU (${dispatched.remaining} left).`,
       });
     }
 
     const runner = running;
     if (!runner) break;
 
-    const startAt = time;
+    const tickStart = time;
+    runner.remaining -= 1;
+    sliceUsed += 1;
+    time += 1;
+    extendGantt(runner.id, tickStart, time);
+
     let finishedNow = false;
-
-    while (true) {
-      let limit = runner.remaining;
-      const upcoming = nextArrivalAfter(time);
-      if (algorithm === "rr") limit = Math.min(limit, options.quantum - sliceUsed);
-      if (upcoming) limit = Math.min(limit, upcoming.arrival - time);
-      if (limit < 1) {
-        throw new Error("The scheduler got stuck. Check the process times.");
-      }
-
-      const pieceStart = time;
-      runner.remaining -= limit;
-      sliceUsed += limit;
-      time += limit;
-      extendGantt(runner.id, pieceStart, time);
-
-      if (runner.remaining === 0) {
-        runner.completion = time;
-        finishedNow = true;
-        running = null;
-        sliceUsed = 0;
-        break;
-      }
-
-      const arrivalHits = Boolean(upcoming && time === upcoming.arrival);
-      const quantumHits = algorithm === "rr" && sliceUsed >= options.quantum;
-      if (quantumHits && !arrivalHits && ready.length === 0) {
-        sliceUsed = 0;
-        continue;
-      }
-      break;
+    if (runner.remaining === 0) {
+      runner.completion = time;
+      finishedNow = true;
+      running = null;
+      sliceUsed = 0;
     }
 
     const waitingArrivals = arriving.filter((process) => process.id !== runner.id);
-    let caption = `${runner.id} runs from ${startAt} to ${time}.`;
+    let caption = `${runner.id} runs from ${tickStart} to ${time} (${runner.remaining} left).`;
     if (!dispatched && !jealous && waitingArrivals.length > 0) {
       const names = waitingArrivals.map((process) => process.id).join(", ");
-      caption = `${names} joined the ready queue. ${runner.id} keeps the CPU and runs until ${time}.`;
+      caption = `${names} joined the ready queue. ${runner.id} runs from ${tickStart} to ${time} (${runner.remaining} left).`;
     }
     if (finishedNow) {
-      caption = `${runner.id} runs from ${startAt} to ${time} and finishes.`;
+      caption = `${runner.id} runs from ${tickStart} to ${time} and finishes.`;
       if (!dispatched && !jealous && waitingArrivals.length > 0) {
         const names = waitingArrivals.map((process) => process.id).join(", ");
-        caption = `${names} joined the ready queue. ${runner.id} keeps the CPU until ${time} and finishes.`;
+        caption = `${names} joined the ready queue. ${runner.id} runs from ${tickStart} to ${time} and finishes.`;
       }
     }
 
     pushScene({
       at: time,
       cpu: runner.id,
+      cpuRemaining: runner.remaining,
       ready: readyIds(),
       emoji: null,
       caption,

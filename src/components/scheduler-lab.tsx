@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   ALGORITHM_INFO,
   simulate,
   type AlgorithmId,
+  type HighlightBadge,
   type PriorityRank,
   type Scene,
   type Schedule,
@@ -28,10 +29,50 @@ const EXAMPLE: Draft[] = [
 ];
 
 const SPEEDS = [
-  { id: "slow", label: "Slow", emoji: 1100, hold: 1700 },
-  { id: "class", label: "Class", emoji: 700, hold: 1200 },
-  { id: "fast", label: "Fast", emoji: 360, hold: 560 },
+  { id: "slow", label: "Slow", emoji: 1400, hold: 1500, pause: 2100, travel: 2200 },
+  { id: "class", label: "Class", emoji: 1050, hold: 1000, pause: 1450, travel: 1600 },
+  { id: "fast", label: "Fast", emoji: 450, hold: 400, pause: 650, travel: 750 },
 ] as const;
+
+const HIGHLIGHT_COLORS: Record<
+  HighlightBadge["tone"],
+  { backgroundColor: string; borderColor: string; color: string }
+> = {
+  arrival: { backgroundColor: "#e0f2fe", borderColor: "#0369a1", color: "#0c4a6e" },
+  compare: { backgroundColor: "#fef3c7", borderColor: "#b45309", color: "#78350f" },
+  preempt: { backgroundColor: "#ffe4e6", borderColor: "#be123c", color: "#881337" },
+  dispatch: { backgroundColor: "#dcfce7", borderColor: "#15803d", color: "#14532d" },
+};
+
+function pickCalloutPlacement(
+  sceneIndex: number,
+  scene: Scene,
+): { target: "ready" | "gantt"; rotate: number; offsetX: number } {
+  const seed = `${sceneIndex}:${scene.at}:${scene.highlight?.tone ?? ""}:${scene.highlight?.text ?? ""}`;
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const value = Math.abs(hash);
+  return {
+    target: value % 2 === 0 ? "ready" : "gantt",
+    rotate: (value % 7) - 3,
+    offsetX: ((value >>> 4) % 9) - 4,
+  };
+}
+
+function sceneDelay(
+  scene: Scene,
+  speedSetting: (typeof SPEEDS)[number],
+) {
+  if (scene.returningId) return speedSetting.travel;
+  if (scene.highlight?.tone === "arrival" || scene.highlight?.tone === "compare") {
+    return speedSetting.pause;
+  }
+  if (scene.emoji) return speedSetting.emoji;
+  return speedSetting.hold;
+}
 
 function formatAverage(value: number) {
   return Number.isInteger(value) ? String(value) : value.toFixed(2);
@@ -74,7 +115,7 @@ export default function SchedulerLab() {
     const current = schedule.scenes[sceneIndex];
     if (!current) return;
     const atEnd = sceneIndex >= schedule.scenes.length - 1 && !current.emoji;
-    const delay = atEnd ? 0 : current.emoji ? speedSetting.emoji : speedSetting.hold;
+    const delay = atEnd ? 0 : sceneDelay(current, speedSetting);
     const timer = window.setTimeout(() => {
       if (atEnd) {
         setPlaying(false);
@@ -164,6 +205,9 @@ export default function SchedulerLab() {
     ? rows.reduce((sum, row) => sum + (row.turnaround ?? 0), 0) / rows.length
     : null;
 
+  const currentDelay = scene ? sceneDelay(scene, speedSetting) : speedSetting.hold;
+  const calloutPlacement = scene?.highlight ? pickCalloutPlacement(sceneIndex, scene) : null;
+
   return (
     <main className="min-h-screen bg-[#000000] text-[#ffffff]">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-6 md:px-8 md:py-8">
@@ -239,180 +283,245 @@ export default function SchedulerLab() {
           ) : null}
         </section>
 
-        <div className="grid gap-5 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <section className="rounded-xl border border-[#1f1a17] bg-[#fffaf3] p-4 text-[#1f1a17]">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="font-semibold">Processes</h2>
-              <button
-                type="button"
-                onClick={() => setDrafts(EXAMPLE.map((row) => ({ ...row })))}
-                className="text-sm text-[#1f1a17] underline decoration-[#c2410c] underline-offset-2 hover:cursor-pointer hover:text-[#c2410c]"
-              >
-                Load example
-              </button>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-sm">
-                <thead>
-                  <tr className="text-left text-xs tracking-wide uppercase text-[#5c564f]">
-                    <th className="pb-2 pr-2 font-medium">Process</th>
-                    <th className="pb-2 pr-2 font-medium">Arrival</th>
-                    <th className="pb-2 pr-2 font-medium">Burst</th>
-                    {usesPriority ? <th className="pb-2 pr-2 font-medium">Priority</th> : null}
-                    <th className="pb-2 font-medium" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {drafts.map((draft) => (
-                    <tr key={draft.key}>
-                      <td className="py-1 pr-2">
-                        <input
-                          aria-label={`Name of ${draft.id || "process"}`}
-                          value={draft.id}
-                          onChange={(event) => updateDraft(draft.key, "id", event.target.value)}
-                          className="w-16 rounded-md border border-[#1f1a17]/30 bg-white px-2 py-1 font-mono text-[#1f1a17] focus:border-[#c2410c] focus:outline-none"
-                        />
-                      </td>
-                      <td className="py-1 pr-2">
-                        <input
-                          aria-label={`Arrival time of ${draft.id || "process"}`}
-                          value={draft.arrival}
-                          inputMode="numeric"
-                          onChange={(event) => updateDraft(draft.key, "arrival", event.target.value)}
-                          className="w-16 rounded-md border border-[#1f1a17]/30 bg-white px-2 py-1 font-mono text-[#1f1a17] focus:border-[#c2410c] focus:outline-none"
-                        />
-                      </td>
-                      <td className="py-1 pr-2">
-                        <input
-                          aria-label={`Burst time of ${draft.id || "process"}`}
-                          value={draft.burst}
-                          inputMode="numeric"
-                          onChange={(event) => updateDraft(draft.key, "burst", event.target.value)}
-                          className="w-16 rounded-md border border-[#1f1a17]/30 bg-white px-2 py-1 font-mono text-[#1f1a17] focus:border-[#c2410c] focus:outline-none"
-                        />
-                      </td>
-                      {usesPriority ? (
-                        <td className="py-1 pr-2">
-                          <input
-                            aria-label={`Priority of ${draft.id || "process"}`}
-                            value={draft.priority}
-                            inputMode="numeric"
-                            onChange={(event) => updateDraft(draft.key, "priority", event.target.value)}
-                            className="w-16 rounded-md border border-[#1f1a17]/30 bg-white px-2 py-1 font-mono text-[#1f1a17] focus:border-[#c2410c] focus:outline-none"
-                          />
-                        </td>
-                      ) : null}
-                      <td className="py-1 text-right">
-                        <button
-                          type="button"
-                          aria-label={`Remove ${draft.id || "process"}`}
-                          onClick={() =>
-                            setDrafts((rows) =>
-                              rows.length === 1 ? rows : rows.filter((row) => row.key !== draft.key),
-                            )
-                          }
-                          className="px-1 text-lg leading-none text-[#1f1a17] hover:cursor-pointer hover:text-[#9f1239]"
-                        >
-                          ×
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <button
-              type="button"
-              onClick={addProcess}
-              className="mt-3 text-sm font-medium text-[#9a3412] hover:cursor-pointer hover:text-[#c2410c]"
-            >
-              + Add process
-            </button>
-            {error ? (
-              <p className="mt-3 rounded-md bg-[#fde8e2] px-3 py-2 text-sm text-[#9f1239]" role="alert">
-                {error}
-              </p>
-            ) : null}
-          </section>
-
-          <section className="flex flex-col gap-4 rounded-xl border border-[#1f1a17] bg-[#fffaf3] p-4 text-[#1f1a17]">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={run}
-                className="rounded-full bg-[#c2410c] px-4 py-2 text-sm font-semibold text-white hover:cursor-pointer hover:bg-[#9a3412]"
-              >
-                {schedule ? "Run again" : "Run"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setPlaying((value) => !value)}
-                disabled={!schedule}
-                className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium text-[#1f1a17] hover:cursor-pointer hover:bg-[#efe6d6] disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {playing ? "Pause" : "Play"}
-              </button>
-              <button
-                type="button"
-                onClick={step}
-                disabled={!schedule || sceneIndex >= (schedule?.scenes.length ?? 1) - 1}
-                className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium text-[#1f1a17] hover:cursor-pointer hover:bg-[#efe6d6] disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Step
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPlaying(false);
-                  setSceneIndex(0);
-                }}
-                disabled={!schedule}
-                className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium text-[#1f1a17] hover:cursor-pointer hover:bg-[#efe6d6] disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Restart
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!schedule) return;
-                  setPlaying(false);
-                  setSceneIndex(schedule.scenes.length - 1);
-                }}
-                disabled={!schedule}
-                className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium text-[#1f1a17] hover:cursor-pointer hover:bg-[#efe6d6] disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Skip to results
-              </button>
-              <div className="ml-auto flex gap-1" aria-label="Playback speed">
-                {SPEEDS.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setSpeed(item.id)}
-                    className={`rounded-full px-3 py-1 text-xs font-medium hover:cursor-pointer ${
-                      speed === item.id
-                        ? "bg-[#1f1a17] text-[#efe6d6]"
-                        : "bg-[#efe6d6] text-[#1f1a17] hover:bg-[#e5d9c3]"
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
+        <div className="flex flex-col gap-5">
+          <div
+            className={`grid items-stretch gap-4 ${
+              usesPriority
+                ? "lg:grid-cols-[372px_minmax(0,1fr)]"
+                : "lg:grid-cols-[310px_minmax(0,1fr)]"
+            }`}
+          >
+            <section className="flex flex-col rounded-xl border border-[#1f1a17] bg-[#fffaf3] p-4 text-[#1f1a17]">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <h2 className="font-semibold">Processes</h2>
+                <button
+                  type="button"
+                  onClick={() => setDrafts(EXAMPLE.map((row) => ({ ...row })))}
+                  className="text-sm text-[#1f1a17] underline decoration-[#c2410c] underline-offset-2 hover:cursor-pointer hover:text-[#c2410c]"
+                >
+                  Load example
+                </button>
               </div>
-            </div>
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-sm">
+                  <thead>
+                    <tr className="text-left text-xs tracking-wide uppercase text-[#5c564f]">
+                      <th className="pb-1.5 pr-2 font-medium">Process</th>
+                      <th className="pb-1.5 pr-2 font-medium">Arrival</th>
+                      <th className="pb-1.5 pr-2 font-medium">Burst</th>
+                      {usesPriority ? <th className="pb-1.5 pr-2 font-medium">Priority</th> : null}
+                      <th className="w-6 pb-1.5 font-medium" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {drafts.map((draft) => {
+                      const trimmedId = draft.id.trim();
+                      const isArriving = Boolean(
+                        trimmedId && scene?.arrivedIds.includes(trimmedId),
+                      );
+                      const isRunning = Boolean(trimmedId && scene?.cpu === trimmedId);
+                      const rowBg = isArriving
+                        ? "#e0f2fe"
+                        : isRunning
+                          ? "#fff1e8"
+                          : undefined;
+                      return (
+                        <tr
+                          key={draft.key}
+                          className="transition-colors duration-200"
+                          style={{ backgroundColor: rowBg }}
+                        >
+                          <td className="py-1 pr-2">
+                            <input
+                              aria-label={`Name of ${draft.id || "process"}`}
+                              value={draft.id}
+                              onChange={(event) => updateDraft(draft.key, "id", event.target.value)}
+                              className="w-16 rounded-md border border-[#1f1a17]/30 bg-white px-2 py-1 font-mono text-[#1f1a17] focus:border-[#c2410c] focus:outline-none"
+                            />
+                          </td>
+                          <td className="py-1 pr-2">
+                            <input
+                              aria-label={`Arrival time of ${draft.id || "process"}`}
+                              value={draft.arrival}
+                              inputMode="numeric"
+                              onChange={(event) => updateDraft(draft.key, "arrival", event.target.value)}
+                              className="w-16 rounded-md border border-[#1f1a17]/30 bg-white px-2 py-1 font-mono text-[#1f1a17] focus:border-[#c2410c] focus:outline-none"
+                            />
+                          </td>
+                          <td className="py-1 pr-2">
+                            <input
+                              aria-label={`Burst time of ${draft.id || "process"}`}
+                              value={draft.burst}
+                              inputMode="numeric"
+                              onChange={(event) => updateDraft(draft.key, "burst", event.target.value)}
+                              className="w-16 rounded-md border border-[#1f1a17]/30 bg-white px-2 py-1 font-mono text-[#1f1a17] focus:border-[#c2410c] focus:outline-none"
+                            />
+                          </td>
+                          {usesPriority ? (
+                            <td className="py-1 pr-2">
+                              <input
+                                aria-label={`Priority of ${draft.id || "process"}`}
+                                value={draft.priority}
+                                inputMode="numeric"
+                                onChange={(event) => updateDraft(draft.key, "priority", event.target.value)}
+                                className="w-16 rounded-md border border-[#1f1a17]/30 bg-white px-2 py-1 font-mono text-[#1f1a17] focus:border-[#c2410c] focus:outline-none"
+                              />
+                            </td>
+                          ) : null}
+                          <td className="py-1 text-right">
+                            <button
+                              type="button"
+                              aria-label={`Remove ${draft.id || "process"}`}
+                              onClick={() =>
+                                setDrafts((rows) =>
+                                  rows.length === 1 ? rows : rows.filter((row) => row.key !== draft.key),
+                                )
+                              }
+                              className="px-1 text-lg leading-none text-[#1f1a17] hover:cursor-pointer hover:text-[#9f1239]"
+                            >
+                              ×
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <button
+                type="button"
+                onClick={addProcess}
+                className="mt-2.5 self-start text-sm font-medium text-[#9a3412] hover:cursor-pointer hover:text-[#c2410c]"
+              >
+                + Add process
+              </button>
+              {error ? (
+                <p className="mt-3 rounded-md bg-[#fde8e2] px-3 py-2 text-sm text-[#9f1239]" role="alert">
+                  {error}
+                </p>
+              ) : null}
+            </section>
 
-            {stale ? (
-              <p className="text-sm text-[#9a3412]">
-                The inputs changed. Run again to refresh this schedule.
+            <section className="flex flex-col gap-3 rounded-xl border border-[#1f1a17] bg-[#fffaf3] p-4 text-[#1f1a17]">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={run}
+                  className="rounded-full bg-[#c2410c] px-4 py-2 text-sm font-semibold text-white hover:cursor-pointer hover:bg-[#9a3412]"
+                >
+                  {schedule ? "Run again" : "Run"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPlaying((value) => !value)}
+                  disabled={!schedule}
+                  className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium text-[#1f1a17] hover:cursor-pointer hover:bg-[#efe6d6] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {playing ? "Pause" : "Play"}
+                </button>
+                <button
+                  type="button"
+                  onClick={step}
+                  disabled={!schedule || sceneIndex >= (schedule?.scenes.length ?? 1) - 1}
+                  className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium text-[#1f1a17] hover:cursor-pointer hover:bg-[#efe6d6] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Step
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlaying(false);
+                    setSceneIndex(0);
+                  }}
+                  disabled={!schedule}
+                  className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium text-[#1f1a17] hover:cursor-pointer hover:bg-[#efe6d6] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Restart
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!schedule) return;
+                    setPlaying(false);
+                    setSceneIndex(schedule.scenes.length - 1);
+                  }}
+                  disabled={!schedule}
+                  className="rounded-full border border-[#1f1a17] px-4 py-2 text-sm font-medium text-[#1f1a17] hover:cursor-pointer hover:bg-[#efe6d6] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Skip to results
+                </button>
+                <div className="ml-auto flex gap-1" aria-label="Playback speed">
+                  {SPEEDS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setSpeed(item.id)}
+                      className={`rounded-full px-3 py-1 text-xs font-medium hover:cursor-pointer ${
+                        speed === item.id
+                          ? "bg-[#1f1a17] text-[#efe6d6]"
+                          : "bg-[#efe6d6] text-[#1f1a17] hover:bg-[#e5d9c3]"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {stale ? (
+                <p className="text-sm text-[#9a3412]">
+                  The inputs changed. Run again to refresh this schedule.
+                </p>
+              ) : null}
+
+              <Stage
+                scene={scene}
+                sceneIndex={sceneIndex}
+                colors={colors}
+                callout={
+                  scene?.highlight && calloutPlacement?.target === "ready"
+                    ? {
+                        highlight: scene.highlight,
+                        rotate: calloutPlacement.rotate,
+                        offsetX: calloutPlacement.offsetX,
+                        duration: currentDelay,
+                        playing,
+                      }
+                    : null
+                }
+              />
+              <p className="min-h-6 text-sm leading-6" aria-live="polite">
+                {scene ? scene.caption : "Set the processes, pick an algorithm, and press Run."}
               </p>
-            ) : null}
+            </section>
+          </div>
 
-            <Stage scene={scene} colors={colors} />
-            <GanttChart scene={scene} colors={colors} />
-            <p className="min-h-12 text-sm leading-6" aria-live="polite">
-              {scene ? scene.caption : "Set the processes, pick an algorithm, and press Run."}
-            </p>
+          <section className="relative rounded-xl border border-[#1f1a17] bg-[#fffaf3] p-4 text-[#1f1a17]">
+            <GanttChart
+              scene={scene}
+              colors={colors}
+              totalTime={schedule?.gantt[schedule.gantt.length - 1]?.end ?? 0}
+              segmentCount={schedule?.gantt.length ?? 0}
+            />
+            {scene?.highlight && calloutPlacement?.target === "gantt" ? (
+              <FloatingCallout
+                key={`${sceneIndex}-${scene.highlight.tone}-${scene.highlight.text}`}
+                highlight={scene.highlight}
+                rotate={calloutPlacement.rotate}
+                offsetX={calloutPlacement.offsetX}
+                duration={currentDelay}
+                playing={playing}
+              />
+            ) : null}
           </section>
+          {scene?.returningId ? (
+            <FlyingReturnChip
+              key={`${sceneIndex}-${scene.returningId}`}
+              id={scene.returningId}
+              color={colors.get(scene.returningId) ?? "#1f1a17"}
+              duration={Math.round(speedSetting.travel * 0.72)}
+            />
+          ) : null}
         </div>
 
         <section className="rounded-xl border border-[#1f1a17] bg-[#fffaf3] p-4 text-[#1f1a17]">
@@ -523,10 +632,52 @@ function AverageCard({
   );
 }
 
-function Stage({ scene, colors }: { scene: Scene | null; colors: Map<string, string> }) {
-  const emoji = scene?.emoji ?? null;
+type CalloutProps = {
+  highlight: HighlightBadge;
+  rotate: number;
+  offsetX: number;
+  duration: number;
+  playing: boolean;
+};
+
+function FloatingCallout({ highlight, rotate, offsetX, duration, playing }: CalloutProps) {
+  const palette = HIGHLIGHT_COLORS[highlight.tone];
+  const style = {
+    ...palette,
+    left: `${50 + offsetX}%`,
+    top: "50%",
+    "--callout-rotate": `${rotate}deg`,
+    "--callout-duration": `${duration}ms`,
+  } as CSSProperties;
+
   return (
-    <div className="grid gap-3 md:grid-cols-[180px_minmax(0,1fr)]">
+    <div
+      className={`pointer-events-none absolute z-20 max-w-[92%] rounded-2xl border-2 px-5 py-3 text-center text-base font-extrabold tracking-tight shadow-2xl sm:text-lg ${
+        playing ? "callout-blink" : "callout-stay"
+      }`}
+      style={style}
+    >
+      {highlight.text}
+    </div>
+  );
+}
+
+function Stage({
+  scene,
+  sceneIndex,
+  colors,
+  callout,
+}: {
+  scene: Scene | null;
+  sceneIndex: number;
+  colors: Map<string, string>;
+  callout: CalloutProps | null;
+}) {
+  const emoji = scene?.emoji ?? null;
+  const arrivedSet = new Set(scene?.arrivedIds ?? []);
+
+  return (
+    <div className="grid gap-3 md:grid-cols-[160px_minmax(0,1fr)]">
       <div className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#c2410c] bg-[#fff1e8] px-3 py-4 text-center">
         <p className="text-xs font-semibold tracking-[0.16em] uppercase text-[#9a3412]">CPU</p>
         <div className="mt-2 flex min-h-24 items-center justify-center">
@@ -553,31 +704,36 @@ function Stage({ scene, colors }: { scene: Scene | null; colors: Map<string, str
         </div>
         <p className="font-mono text-xs text-[#7a726a]">
           {scene ? `time ${scene.at}` : "time —"}
+          {scene?.cpuRemaining !== null && scene?.cpuRemaining !== undefined && !emoji
+            ? ` · ${scene.cpuRemaining === 0 ? "done" : `${scene.cpuRemaining} left`}`
+            : ""}
         </p>
       </div>
 
-      <div className="rounded-xl border border-[#1f1a17] bg-[#f7f1e6] p-3">
+      <div className="relative rounded-xl border border-[#1f1a17] bg-[#f7f1e6] p-3">
         <p className="text-xs font-semibold tracking-[0.16em] uppercase text-[#245c4a]">
           Ready queue
         </p>
-        <div className="mt-3 flex min-h-16 items-center gap-2 overflow-x-auto px-1">
+        <div className="mt-2 flex min-h-[72px] items-end gap-2 overflow-x-auto px-1 py-1.5">
           {scene && scene.ready.length > 0 ? (
             scene.ready.map((id) => {
-              const returning = emoji?.mood === "jealous" && emoji.id === id;
+              const returning = scene.returningId === id;
+              const isNew = arrivedSet.has(id);
               return (
                 <ProcessChip
                   key={id}
                   id={id}
                   color={colors.get(id) ?? "#1f1a17"}
                   returning={returning}
+                  isNew={isNew}
                 />
               );
             })
           ) : (
-            <span className="text-sm text-[#7a726a]">Empty</span>
+            <span className="pb-2 text-sm text-[#7a726a]">Empty</span>
           )}
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           <p className="text-xs font-semibold tracking-[0.16em] uppercase text-[#5c564f]">Done</p>
           {scene && scene.finished.length > 0 ? (
             scene.finished.map((id) => (
@@ -592,6 +748,12 @@ function Stage({ scene, colors }: { scene: Scene | null; colors: Map<string, str
             <span className="text-xs text-[#7a726a]">None yet</span>
           )}
         </div>
+        {callout ? (
+          <FloatingCallout
+            key={`${sceneIndex}-${callout.highlight.tone}-${callout.highlight.text}`}
+            {...callout}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -637,29 +799,139 @@ function ProcessChip({
   color,
   large = false,
   returning = false,
+  isNew = false,
 }: {
   id: string;
   color: string;
   large?: boolean;
   returning?: boolean;
+  isNew?: boolean;
 }) {
   return (
+    <span className="inline-flex flex-col items-center gap-1">
+      {isNew ? (
+        <span
+          className="rounded-full px-1.5 py-0.5 font-sans text-[9px] leading-none font-bold tracking-wide text-white uppercase"
+          style={{ backgroundColor: "#0369a1" }}
+        >
+          new
+        </span>
+      ) : null}
+      <span
+        data-ready-returning={returning ? "true" : undefined}
+        className={`inline-flex items-center justify-center rounded-lg font-mono font-semibold text-white ${
+          large ? "min-w-16 px-4 py-3 text-xl" : "min-w-12 px-3 py-2 text-sm"
+        } ${returning ? "opacity-55 outline-2 outline-dashed outline-[#1f1a17] outline-offset-2" : ""} ${
+          isNew ? "emoji-pop" : ""
+        }`}
+        style={{
+          background: color,
+          boxShadow: isNew ? "0 0 0 2px #f7f1e6, 0 0 0 4px #0369a1" : undefined,
+        }}
+        title={
+          returning
+            ? `${id} is returning to the ready queue`
+            : isNew
+              ? `${id} just arrived`
+              : id
+        }
+      >
+        {id}
+      </span>
+    </span>
+  );
+}
+
+function FlyingReturnChip({
+  id,
+  color,
+  duration,
+}: {
+  id: string;
+  color: string;
+  duration: number;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    const source = document.querySelector<HTMLElement>('[data-gantt-active="true"]');
+    const target = document.querySelector<HTMLElement>('[data-ready-returning="true"]');
+    if (!source || !target) return;
+
+    const from = source.getBoundingClientRect();
+    const to = target.getBoundingClientRect();
+    const startX = from.left + from.width / 2;
+    const startY = from.top + from.height / 2;
+    const endX = to.left + to.width / 2;
+    const endY = to.top + to.height / 2;
+    const arcX = (startX + endX) / 2;
+    const arcY = Math.min(startY, endY) - 42;
+
+    const animation = node.animate(
+      [
+        {
+          transform: `translate(${startX}px, ${startY}px) translate(-50%, -50%) scale(1.18)`,
+          opacity: 0.95,
+          offset: 0,
+        },
+        {
+          transform: `translate(${arcX}px, ${arcY}px) translate(-50%, -50%) scale(1.12) rotate(-6deg)`,
+          opacity: 1,
+          offset: 0.45,
+        },
+        {
+          transform: `translate(${endX}px, ${endY}px) translate(-50%, -50%) scale(1.06) rotate(0deg)`,
+          opacity: 1,
+          offset: 0.85,
+        },
+        {
+          transform: `translate(${endX}px, ${endY}px) translate(-50%, -50%) scale(1)`,
+          opacity: 0,
+          offset: 1,
+        },
+      ],
+      {
+        duration,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: "forwards",
+      },
+    );
+
+    return () => animation.cancel();
+  }, [duration]);
+
+  return (
     <span
-      className={`inline-flex items-center justify-center rounded-lg font-mono font-semibold text-white ${
-        large ? "min-w-16 px-4 py-3 text-xl" : "min-w-12 px-3 py-2 text-sm"
-      } ${returning ? "opacity-60 outline-2 outline-dashed outline-[#1f1a17] outline-offset-2" : ""}`}
+      ref={ref}
+      aria-hidden="true"
+      className="pointer-events-none fixed top-0 left-0 z-50 inline-flex min-w-12 items-center justify-center rounded-lg border-2 border-white px-3 py-2 font-mono text-sm font-semibold text-white opacity-0 shadow-xl"
       style={{ background: color }}
-      title={returning ? `${id} is returning to the ready queue` : id}
     >
       {id}
     </span>
   );
 }
 
-function GanttChart({ scene, colors }: { scene: Scene | null; colors: Map<string, string> }) {
+function GanttChart({
+  scene,
+  colors,
+  totalTime,
+  segmentCount,
+}: {
+  scene: Scene | null;
+  colors: Map<string, string>;
+  totalTime: number;
+  segmentCount: number;
+}) {
   const segments = scene?.gantt ?? [];
   const end = segments.length > 0 ? segments[segments.length - 1].end : 0;
+  const scaleEnd = totalTime > 0 ? totalTime : end;
   const marks = [...new Set(segments.flatMap((segment) => [segment.start, segment.end]))];
+  const minChartWidth = Math.max(Math.max(segmentCount, segments.length) * 44, 320);
 
   return (
     <div>
@@ -670,39 +942,65 @@ function GanttChart({ scene, colors }: { scene: Scene | null; colors: Map<string
         </div>
       ) : (
         <div className="overflow-x-auto pb-1">
-          <div style={{ width: Math.max(end * 52, 320) }}>
-            <div className="flex h-14 overflow-hidden rounded-lg border border-[#1f1a17]">
-              {segments.map((segment, index) => (
-                <div
-                  key={`${segment.id ?? "idle"}-${segment.start}-${index}`}
-                  className="flex items-center justify-center border-r border-[#1f1a17]/30 font-mono text-xs font-semibold text-white last:border-r-0"
-                  style={{
-                    width: `${((segment.end - segment.start) / end) * 100}%`,
-                    background: segment.id
-                      ? (colors.get(segment.id) ?? "#1f1a17")
-                      : "repeating-linear-gradient(135deg, #d6d3d1, #d6d3d1 6px, #e7e5e4 6px, #e7e5e4 12px)",
-                    color: segment.id ? "white" : "#44403c",
-                  }}
-                  title={
-                    segment.id
-                      ? `${segment.id}: ${segment.start} → ${segment.end}`
-                      : `Idle: ${segment.start} → ${segment.end}`
-                  }
-                >
-                  {segment.id ?? "idle"}
-                </div>
-              ))}
+          <div className="w-full" style={{ minWidth: minChartWidth }}>
+            <div className="flex h-14 overflow-hidden rounded-lg border border-[#1f1a17] bg-[#efe6d6]/70">
+              {segments.map((segment, index) => {
+                const isReturningSource =
+                  Boolean(scene?.returningId) &&
+                  index === segments.length - 1 &&
+                  segment.id === scene?.returningId;
+                return (
+                  <div
+                    key={`${segment.id ?? "idle"}-${segment.start}-${index}`}
+                    data-gantt-active={isReturningSource ? "true" : undefined}
+                    className={`flex items-center justify-center border-r border-[#1f1a17]/30 font-mono text-xs font-semibold text-white last:border-r-0 transition-[width] duration-200 ${
+                      isReturningSource ? "gantt-returning" : ""
+                    }`}
+                    style={{
+                      width: `${scaleEnd === 0 ? 0 : ((segment.end - segment.start) / scaleEnd) * 100}%`,
+                      background: segment.id
+                        ? (colors.get(segment.id) ?? "#1f1a17")
+                        : "repeating-linear-gradient(135deg, #d6d3d1, #d6d3d1 6px, #e7e5e4 6px, #e7e5e4 12px)",
+                      color: segment.id ? "white" : "#44403c",
+                    }}
+                    title={
+                      segment.id
+                        ? `${segment.id}: ${segment.start} → ${segment.end}`
+                        : `Idle: ${segment.start} → ${segment.end}`
+                    }
+                  >
+                    {segment.id ?? "idle"}
+                  </div>
+                );
+              })}
             </div>
             <div className="relative mt-1 h-5">
-              {marks.map((mark) => (
+              {marks.map((mark, index) => {
+                const isFirst = index === 0;
+                const isLast = mark === scaleEnd;
+                const align = isFirst
+                  ? "translate-x-0"
+                  : isLast
+                    ? "-translate-x-full"
+                    : "-translate-x-1/2";
+                return (
+                  <span
+                    key={mark}
+                    className={`absolute ${align} font-mono text-[11px]`}
+                    style={{ left: `${scaleEnd === 0 ? 0 : (mark / scaleEnd) * 100}%` }}
+                  >
+                    {mark}
+                  </span>
+                );
+              })}
+              {end < scaleEnd ? (
                 <span
-                  key={mark}
-                  className="absolute -translate-x-1/2 font-mono text-[11px]"
-                  style={{ left: `${end === 0 ? 0 : (mark / end) * 100}%` }}
+                  className="absolute -translate-x-full font-mono text-[11px] text-[#7a726a]"
+                  style={{ left: "100%" }}
                 >
-                  {mark}
+                  {scaleEnd}
                 </span>
-              ))}
+              ) : null}
             </div>
           </div>
         </div>
