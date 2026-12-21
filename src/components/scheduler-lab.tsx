@@ -216,12 +216,6 @@ export default function SchedulerLab() {
           <h1 className="font-sans text-3xl font-semibold tracking-tight md:text-4xl">
             CPU scheduling
           </h1>
-          <p className="max-w-3xl text-sm leading-6 text-white/80">
-            Play a schedule and watch the ready queue, the Gantt chart, and the timing table.
-            A happy face means a process just got the CPU. A jealous face means it was preempted
-            and is going back to the ready queue. After that blink, processes are labeled P1, P2,
-            and so on.
-          </p>
         </header>
 
         <section className="flex flex-col gap-3">
